@@ -129,7 +129,19 @@ def _downsample2x(src: np.ndarray, w: int, h: int) -> tuple[np.ndarray, int, int
 
 
 @njit(cache=True)
-def _block_sad(frame_a: np.ndarray, frame_b: np.ndarray, w: int, block_size: int, bx: int, by: int, dx: int, dy: int) -> int:
+def _block_sad(
+    frame_a: np.ndarray,
+    frame_b: np.ndarray,
+    w: int,
+    block_size: int,
+    bx: int,
+    by: int,
+    dx: int,
+    dy: int,
+    pen: float = 0.0,
+    best: float = math.inf,
+) -> int:
+    # Returns early, with a partial sum, once sad + pen can no longer beat best: SAD only grows.
     sad = 0
     by_d = by + dy
     bx_d = bx + dx
@@ -139,11 +151,24 @@ def _block_sad(frame_a: np.ndarray, frame_b: np.ndarray, w: int, block_size: int
         for px in range(0, block_size, 2):
             d = np.int32(frame_a[row_a + px]) - np.int32(frame_b[row_b + px])
             sad += -d if d < 0 else d
+        if float(sad) + pen >= best:
+            return sad
     return sad
 
 
 @njit(cache=True)
-def _half_sad(half_a: np.ndarray, half_b: np.ndarray, hw: int, half_block: int, hbx: int, hby: int, hdx: int, hdy: int) -> int:
+def _half_sad(
+    half_a: np.ndarray,
+    half_b: np.ndarray,
+    hw: int,
+    half_block: int,
+    hbx: int,
+    hby: int,
+    hdx: int,
+    hdy: int,
+    pen: float = 0.0,
+    best: float = math.inf,
+) -> int:
     sad = 0
     by_d = hby + hdy
     bx_d = hbx + hdx
@@ -153,6 +178,8 @@ def _half_sad(half_a: np.ndarray, half_b: np.ndarray, hw: int, half_block: int, 
         for px in range(half_block):
             d = np.int32(half_a[row_a + px]) - np.int32(half_b[row_b + px])
             sad += -d if d < 0 else d
+        if float(sad) + pen >= best:
+            return sad
     return sad
 
 
@@ -227,8 +254,8 @@ def _flow_row(
             for hdx in range(h_min_dx, h_max_dx + 1, 2):
                 if hdx == 0 and hdy == 0:
                     continue
-                sad = _half_sad(half_a, half_b, hw, half_block, hbx, hby, hdx, hdy)
-                cost = float(sad) + float(abs(hdx) + abs(hdy)) * 2.2
+                pen = float(abs(hdx) + abs(hdy)) * 2.2
+                cost = float(_half_sad(half_a, half_b, hw, half_block, hbx, hby, hdx, hdy, pen, best_hcost)) + pen
                 if cost < best_hcost:
                     best_hcost = cost
                     best_hdx = hdx
@@ -244,8 +271,8 @@ def _flow_row(
         r_max_dx = min(h_max_dx, best_hdx + 1)
         for hdy in range(r_min_dy, r_max_dy + 1):
             for hdx in range(r_min_dx, r_max_dx + 1):
-                sad = _half_sad(half_a, half_b, hw, half_block, hbx, hby, hdx, hdy)
-                cost = float(sad) + float(abs(hdx) + abs(hdy)) * 2.2
+                pen = float(abs(hdx) + abs(hdy)) * 2.2
+                cost = float(_half_sad(half_a, half_b, hw, half_block, hbx, hby, hdx, hdy, pen, ref_hcost)) + pen
                 if cost < ref_hcost:
                     ref_hcost = cost
                     ref_hdx = hdx
@@ -269,8 +296,9 @@ def _flow_row(
         x1 = min(f_max_x, 4)
         for dy in range(y0, y1 + 1):
             for dx in range(x0, x1 + 1):
-                sad = _block_sad(frame_a, frame_b, w, block_size, bx, by, dx, dy)
-                cost = float(sad) + float(abs(dx) + abs(dy)) * 1.1
+                pen = float(abs(dx) + abs(dy)) * 1.1
+                sad = _block_sad(frame_a, frame_b, w, block_size, bx, by, dx, dy, pen, fine_cost)
+                cost = float(sad) + pen
                 if cost < fine_cost:
                     fine_cost = cost
                     fine_sad = sad
@@ -286,8 +314,9 @@ def _flow_row(
             x1 = min(f_max_x, pred_x + 3)
             for dy in range(y0, y1 + 1):
                 for dx in range(x0, x1 + 1):
-                    sad = _block_sad(frame_a, frame_b, w, block_size, bx, by, dx, dy)
-                    cost = float(sad) + float(abs(dx) + abs(dy)) * 1.1
+                    pen = float(abs(dx) + abs(dy)) * 1.1
+                    sad = _block_sad(frame_a, frame_b, w, block_size, bx, by, dx, dy, pen, fine_cost)
+                    cost = float(sad) + pen
                     if cost < fine_cost:
                         fine_cost = cost
                         fine_sad = sad
