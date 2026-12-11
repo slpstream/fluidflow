@@ -500,6 +500,8 @@ def render_with_ffmpeg_engine(
         "-vf",
         "scale=flags=accurate_rnd+full_chroma_int",
         *enc_args,
+        "-threads",
+        str(usable_cpu_count()),
         *color_args,
         *(["-movflags", "+faststart"] if out_ext == ".mp4" else []),
         output_path,
