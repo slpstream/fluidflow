@@ -22,7 +22,7 @@ A standalone pro-tool that fixes the 4-frame cadence stutter common in AI-genera
    Decodes a 480px-wide RGB24 stream via `ffmpeg` and computes four per-frame signals using Numba-accelerated (`@njit(cache=True)`) kernels:
    - BT.709 luma Mean Absolute Difference (`diffs`)
    - 32×16 H×S HSV histogram Bhattacharyya distance (`colorDiffs`)
-   - 2-level coarse-to-fine block-matching optical flow step (`steps`, `±48 px` search with parabolic sub-pixel refinement)
+   - 2-level coarse-to-fine block-matching optical flow step (`steps`, `±48 px` search with parabolic sub-pixel refinement). Block rows run in parallel on a pool sized to the usable CPU count. A candidate's sum of absolute differences stops early once it can no longer beat the best so far; the winning candidate is still a full sum, so the signals stay the same.
    - Motion-compensated residual MAD (`residuals`)
 3. **4-Beat "Takt" Cadence Planner (`fluidflow/detector.py`)**
    - Splits the clip at 3-signal scene cuts (`cuts`) and protects deliberate freeze segments (`>= freezeLength` identical frames).
@@ -30,7 +30,9 @@ A standalone pro-tool that fixes the 4-frame cadence stutter common in AI-genera
    - Integrates true frame timestamps (`source_time`), aligns them to the integer frame grid, and builds a per-frame `plan`: `copy` untouched originals within `snapThreshold`, and `mix(a, b, phase)` **only** for frames that need retiming.
 4. **Selective Interpolation & On-the-Fly Verification (`fluidflow/interpolator.py`, `fluidflow/renderer.py`)**
    - Streams raw `yuv420p` / `yuv420p10le` through a single decode → sliding-window cache → encode pipeline.
-   - Runs `ffmpeg minterpolate` (AOBMC + bidirectional ME + VSBMC, with adaptive quantized divisor `Q ∈ [2..12]`)—or optional `rife-ncnn-vulkan`—**only** on active `mix` pairs.
+   - Runs interpolation **only** on active `mix` pairs. FFmpeg `minterpolate` (AOBMC + bidirectional ME + VSBMC) still picks a quantized divisor `Q ∈ [2..12]`, then asks for `fps=Q/k` so the only tick inside the pair is phase `k/Q` (the pair is swapped below the midpoint). Those pairs run in parallel, up to the usable CPU count.
+   - Optional `rife-ncnn-vulkan` (release 20221029 or newer) replaces that path with one call per phase: `-m <binary dir>/rife-v4.6 -s <phase>`. RIFE stays serial. If the `rife-v4.6` folder is missing, that pair falls back to `minterpolate`.
+   - The encoder is passed `-threads` equal to the usable CPU count, because `libx264`, `libx265`, and `prores_ks` would otherwise size threads from the host. Decode uses `-fps_mode passthrough` when that option exists, and `-vsync 0` on older FFmpeg.
    - Preserves 10-bit depth, color metadata tags, and audio (`passthrough`, `aac`, or `none`), and computes before→after hitch and jitter metrics on the fly without a third pass.
 
 ---
@@ -73,7 +75,7 @@ Options:
 - `--output-dir DIR` — Output directory (defaults to the input file's directory)
 - `--codec auto|h264|hevc|prores` — Output video codec (`prores` writes `.mov` using `prores_ks`)
 - `--quality auto|high|balanced|lossless-like` — Bitrate/CRF quality preset
-- `--engine auto|ffmpeg-mci|rife` — Interpolation engine (`auto` uses `rife-ncnn-vulkan` if found, else `ffmpeg-mci`)
+- `--engine auto|ffmpeg-mci|rife` — Interpolation engine (`auto` uses `rife-ncnn-vulkan` if found, else `ffmpeg-mci`; a found binary without `rife-v4.6` beside it still falls back per pair)
 - `--audio passthrough|aac|none` — Audio handling
 - `--no-10bit` — Disable 10-bit `yuv420p10le` preservation
 - `--rife-path PATH` — Custom path to `rife-ncnn-vulkan`
@@ -113,6 +115,15 @@ You can override binary discovery with:
 - `FLUIDFLOW_FFMPEG` — Path to `ffmpeg`
 - `FLUIDFLOW_FFPROBE` — Path to `ffprobe`
 - `FLUIDFLOW_RIFE` — Path to `rife-ncnn-vulkan`
+
+### Flags the engine passes
+
+These are not CLI options. Fluidflow adds them when it starts FFmpeg or RIFE. The usable CPU count is `os.process_cpu_count()` on Python 3.13+ (otherwise `os.cpu_count()`), capped by any cgroup v2 `cpu.max` quota on the process's cgroup path. With no quota, the count is unchanged.
+
+- **Decode** — `-fps_mode passthrough` if `ffmpeg -h long` lists `-fps_mode`, otherwise `-vsync 0`. A hardcoded `-fps_mode` fails on FFmpeg 4.4; a hardcoded `-vsync` fails on FFmpeg 9.
+- **Encode** — `-threads <usable CPUs>` for `libx264`, `libx265`, and `prores_ks`.
+- **minterpolate** — one process per phase, `fps=Q/k`, so the only tick is phase `k/Q`. Pairs run in parallel up to the usable CPU count.
+- **rife-ncnn-vulkan** — one process per phase: `-m <binary dir>/rife-v4.6 -0 <frame A> -1 <frame B> -s <phase> -o <out>`. Calls stay serial. Without the model folder, that pair uses `minterpolate` instead.
 
 ---
 
