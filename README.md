@@ -52,6 +52,8 @@ The CLI entrypoint is `fluidflow_cli.py` at the repository root.
 
 [Developer & Agent Onboarding Guide](docs/development.md)
 
+[Additional Documentation](https://deepwiki.com/slpstream/fluidflow)
+
 ### For Agents
 
 ```text

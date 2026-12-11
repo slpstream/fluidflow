@@ -84,3 +84,9 @@ The web UI has **no build step and no Node runtime**:
 - **PHP Backend**: `web/config.php`, `web/lib/jobs.php`, `web/api.php` (chunked uploads, local browse/import, background worker spawn, sync `recompute`, `cancel`, `remove`), and `web/media.php` (HTTP `Range` `206 Partial Content` streaming + `download=1`).
 - **Frontend**: `web/index.php`, `web/style.css`, `web/app.js` (MasterGrade dark UI: olive surfaces, lime `#caf300` / `#d4ff00` actions, Rajdhani display type, Atkinson body, bundled in `web/fonts/`; queue sidebar, Before/After/Split player, high-DPI canvas timeline, Adjust & Scenes/Markers drawers, `<dialog>` Export & Local Browser modals).
 - **Deployment**: `run_local.sh` (`PHP_CLI_SERVER_WORKERS=4 php -S ... -t web`) and `deploy/nginx-fluidflow.conf`.
+
+---
+
+[DeepWiki Documentation](https://deepwiki.com/slpstream/fluidflow)
+
+
